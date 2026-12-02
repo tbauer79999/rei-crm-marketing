@@ -4,7 +4,23 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function Success() {
+// A demo that upgraded (?upgraded=1) already has a login: it must not be told to create a password.
+function Upgraded() {
+  return (
+    <div className="min-h-screen bg-white flex items-center justify-center px-4 py-12">
+      <div className="max-w-2xl w-full bg-white rounded-2xl border-2 border-[#E4E6E2] p-10 shadow-xl text-center">
+        <h1 className="text-4xl font-bold mb-4 text-[#13171F]">Thanks for upgrading</h1>
+        <p className="text-lg text-[#5A626E] mb-4">Your demo is now your SurFox AI account. Your campaigns came with you.</p>
+        <p className="text-lg text-[#5A626E] mb-8">Your login has not changed: use the same email and password as your demo. Setting up takes about a minute, then Surf walks you through the rest.</p>
+        <a href="https://surfox.ai/login" className="inline-block rounded-xl bg-[#13171F] px-8 py-4 text-lg font-semibold text-white">Sign in and continue setup</a>
+        <p className="mt-6 text-sm text-[#8A92A0]">Forgot your password? Use &quot;Forgot password?&quot; on the sign-in page.</p>
+      </div>
+    </div>
+  );
+}
+
+export default async function Success({ searchParams }: { searchParams: Promise<{ upgraded?: string }> }) {
+  if ((await searchParams)?.upgraded === '1') return <Upgraded />;
   return (
     <>
 
