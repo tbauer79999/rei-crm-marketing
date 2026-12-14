@@ -3,7 +3,7 @@ import test from 'node:test';
 import { runChecks, summarize } from '../checks';
 import { BUSINESS_TYPE_RULE_IDS } from '../config';
 import { loadRulebook } from '../content-gate';
-import { compareProgress } from '../progress';
+import { compareProgress, isEdit } from '../progress';
 import { buildReportEmail } from '../report';
 import { inputsFromPaste, scanWebsite } from '../scan';
 import { client, ids, verdictJson } from './helpers';
@@ -77,4 +77,21 @@ test('progress counts only rules that were wrong before and pass now', () => {
   assert.deepEqual(first.fixed, {});
   const second = compareProgress(first.next, check(['c'], ['a', 'd']));
   assert.deepEqual(second.fixed, { opt_in_wording: 1 }); // 'b' was not judged this time, so it is not claimed as fixed
+});
+
+test('the description is not scored on rules it cannot show, and its warnings arrive in the email as one message', async () => {
+  const run = await runChecks({ inputs: { campaign_description: 'We text people.' }, rulebook, client: client({ status: 'warn' }) });
+  const c = run.checks.find((x) => x.check === 'campaign_description')!;
+  assert.ok(c.findings.length > 0 && !c.findings.some((f) => ['R8-Q6', 'BW-2'].includes(f.rule_id)));
+  const m = email(run.checks);
+  assert.equal(m.text.split('needs more detail').length - 1, 1);
+  assert.ok(!m.text.includes('only partly meets'));
+  assert.ok(m.html.includes('Rules behind this'));
+});
+
+test('a different business is not an edit; a fuller rewrite of the same one is', () => {
+  const broker = 'We match business owners with merchant cash advances and business loans from funding partners.';
+  assert.equal(isEdit(broker, 'We are a family dental office. We text patients appointment reminders.'), false);
+  assert.equal(isEdit(broker, broker + ' Owners sign up on our website and get two or three updates about their application.'), true);
+  assert.equal(isEdit('', broker), false);
 });

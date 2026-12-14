@@ -11,6 +11,10 @@ export const PASTE_CHECKS = ['campaign_description', 'sample_messages', 'opt_in_
 // Rules (filed as 'other' in the rulebook) that name a kind of business carriers refuse or restrict.
 export const BUSINESS_TYPE_RULE_IDS = ['R15-Q10', 'R15-Q11', 'R15-Q12', 'R15-Q13', 'R15-Q14', 'R15-Q15', 'R15-Q16', 'R15-Q18', 'BW-7', 'BW-8', 'BW-11', 'BW-12'];
 
+// Campaign description rules that compare it with the live market, the website or the samples. The check only sees the description,
+// so scoring them would warn on every description, however good.
+export const UNSCORED_RULE_IDS = ['R8-Q6', 'BW-2'];
+
 export const CHECK_LABELS: Record<CheckId, string> = {
   business_type: 'Business type',
   campaign_description: 'Campaign description',
@@ -80,6 +84,7 @@ export const OFFER = {
 } as const;
 
 export const COPY = {
+  descriptionThin: 'Your description needs more detail. A complete one says who gets your texts, how they signed up, what they are about and how often you send them.',
   businessTypeClear: 'No restricted business type spotted in what we read. This is not a guarantee that carriers will approve you.',
   businessTypeWarn: 'Carriers may refuse this type of business. Check the rule below before you file.',
   grayBusinessType: 'Not checked: we could not check your business type this time.',

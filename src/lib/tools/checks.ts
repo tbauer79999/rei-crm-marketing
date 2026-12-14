@@ -1,4 +1,4 @@
-import { BUSINESS_TYPE_RULE_IDS, CHECKS, CHECK_LABELS, COPY, type CheckId, type Status } from './config';
+import { BUSINESS_TYPE_RULE_IDS, CHECKS, CHECK_LABELS, COPY, UNSCORED_RULE_IDS, type CheckId, type Status } from './config';
 import type { Rule, Rulebook } from './content-gate';
 import { BUSINESS_TYPE_SYSTEM_PROMPT, buildUserPrompt, costUsd, SYSTEM_PROMPT, type ModelClient } from './model';
 import { guardModelOutput } from './output-guard';
@@ -75,7 +75,7 @@ export async function runChecks(args: { inputs: CheckInputs; signals?: Signals; 
   const results = await Promise.all(
     active.map(async (check): Promise<CheckResult> => {
       // Apart from business type, 'other' rules belong to none of the checks.
-      const rules = check === 'business_type' ? businessRules : rulebook.rules.filter((r) => r.check === check);
+      const rules = check === 'business_type' ? businessRules : rulebook.rules.filter((r) => r.check === check && !UNSCORED_RULE_IDS.includes(r.rule_id));
       // No sourced rule means no verdict, whatever the input is.
       if (rules.length === 0) return gray(check, 'no_source', COPY.grayNoSource);
       const text = inputs[check];
@@ -150,7 +150,7 @@ export function whatBroke(check: CheckId, f: Finding, withUserText: boolean): st
   const noun = NOUN[check];
   const quote = withUserText && f.evidence ? clip(f.evidence) : null;
 
-  if (check === 'business_type') return quote ? `We read "${quote}". ${COPY.businessTypeWarn}` : COPY.businessTypeWarn;
+  if (check === 'business_type') return quote ? `We read "${quote.replace(/[.!?]+$/, '')}". ${COPY.businessTypeWarn}` : COPY.businessTypeWarn;
 
   if (check === 'privacy_policy' && PRIVACY_SHARING_RULES.includes(f.rule_id)) {
     return quote

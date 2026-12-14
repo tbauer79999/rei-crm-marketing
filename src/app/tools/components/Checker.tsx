@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CheckResult } from '../../../lib/tools/checks';
 import { CHECK_LABELS, PASTE_CHECKS } from '../../../lib/tools/config';
 import { hasSharingGap } from '../../../lib/tools/privacy-gap';
-import { compareProgress, type Missed } from '../../../lib/tools/progress';
+import { compareProgress, isEdit, type Missed } from '../../../lib/tools/progress';
 import type { ScanView } from '../../../lib/tools/service';
 import Offer from './Offer';
 import ResultView, { StatusBadge, type Progress } from './ResultView';
@@ -30,17 +30,22 @@ async function post<T>(path: string, body: unknown, timeoutMs = 42_000): Promise
 }
 
 // Compares with the last result for the same site (or the last paste) in this tab, then remembers this one.
-function trackProgress(scan: ScanView): Progress {
+function trackProgress(scan: ScanView, pasted: Record<string, string>): Progress {
   const key = `tools_missed:${scan.mode === 'site' ? scan.site : 'paste'}`;
   let previous: Missed = {};
+  let before: Record<string, string> = {};
   try {
     previous = JSON.parse(sessionStorage.getItem(key) || '{}') as Missed;
+    before = JSON.parse(sessionStorage.getItem('tools_pasted') || '{}') as Record<string, string>;
   } catch {
     /* storage blocked or unreadable: show counts without a comparison */
   }
-  const { fixed, next } = compareProgress(previous, scan.checks);
+  // A website rescan is the same site. Pasted text only counts as progress when it is an edit of what was there before.
+  const comparable = (check: string) => scan.mode === 'site' || isEdit(before[check] ?? '', pasted[check] ?? '');
+  const { fixed, next } = compareProgress(previous, scan.checks, comparable);
   try {
     sessionStorage.setItem(key, JSON.stringify(next));
+    if (scan.mode === 'paste') sessionStorage.setItem('tools_pasted', JSON.stringify({ ...before, ...Object.fromEntries(Object.entries(pasted).filter(([, v]) => v.trim())) }));
   } catch {
     /* same */
   }
@@ -120,7 +125,7 @@ export default function Checker({ consentText }: { consentText: string | null })
       const data = await post<{ ok: true; scan: ScanView } | ({ ok: false } & ApiError)>('/api/tools/check', { mode, url, paste, attribution: readFirstTouch() });
       if (data.ok) {
         setScan(data.scan);
-        setProgress(trackProgress(data.scan));
+        setProgress(trackProgress(data.scan, paste));
         setPhase('result');
         reportEvent('result_shown', data.scan.share_id, readFirstTouch());
       } else {

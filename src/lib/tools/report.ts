@@ -1,5 +1,5 @@
 import { whatBroke, type CheckResult } from './checks';
-import { CHECK_LABELS, OFFER, SITE_ORIGIN } from './config';
+import { CHECK_LABELS, COPY, OFFER, SITE_ORIGIN } from './config';
 import { outboundUrl, type Attribution } from './attribution';
 import { guideFor, type FixGuide } from './fix-guides';
 import { hasSharingGap, SHARING_CHECKLIST, SHARING_CLOSING, SHARING_RULES, SHARING_SENTENCE } from './privacy-gap';
@@ -11,7 +11,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 // Every warn or fail, in sections the visitor filled in, each section with its checklist. When the sharing gap is covered by the fix
 // sentence at the top, those sharing rules are not repeated here.
 type Issue = { rule_id: string; word: string; broke: string | null; quote: string; source: string; verified: string; evidence: string | null };
-type IssueGroup = { label: string; issues: Issue[]; guide: FixGuide | null };
+type IssueGroup = { label: string; issues: Issue[]; guide: FixGuide | null; single: string | null };
 
 function issueGroups(checks: CheckResult[], sharingCovered: boolean): IssueGroup[] {
   const groups: IssueGroup[] = [];
@@ -20,7 +20,7 @@ function issueGroups(checks: CheckResult[], sharingCovered: boolean): IssueGroup
     const issues = c.findings
       .filter((f) => (f.status === 'warn' || f.status === 'fail') && !(sharingCovered && c.check === 'privacy_policy' && SHARING_RULES.has(f.rule_id)))
       .map((f) => ({ rule_id: f.rule_id, word: STATUS_WORD[f.status], broke: whatBroke(c.check, f, true), quote: f.official_quote, source: f.source_url, verified: f.verified_date, evidence: f.evidence || null }));
-    if (issues.length > 0) groups.push({ label: CHECK_LABELS[c.check], issues, guide: guideFor(c.check) });
+    if (issues.length > 0) groups.push({ label: CHECK_LABELS[c.check], issues, guide: guideFor(c.check), single: c.check === 'campaign_description' ? COPY.descriptionThin : null });
   }
   return groups;
 }
@@ -30,7 +30,10 @@ function issuesText(groups: IssueGroup[], heading: string): string[] {
   const out: string[] = [heading + ':', ''];
   for (const g of groups) {
     out.push(g.label);
-    for (const i of g.issues) {
+    if (g.single) {
+      out.push(`  ${g.single}`, '  Rules behind this:', ...g.issues.map((i) => `  ${i.rule_id}: ${i.source}`), '');
+    }
+    for (const i of g.single ? [] : g.issues) {
       out.push(`  [${i.word}] ${i.rule_id}`);
       if (i.broke) out.push(`  What broke it: ${i.broke}`);
       out.push(`  What the rule requires: "${i.quote}"`);
@@ -62,7 +65,10 @@ function issuesHtml(groups: IssueGroup[], heading: string): string {
     .map(
       (g) =>
         `<p style="margin: 16px 0 6px; font-weight: 600;">${esc(g.label)}</p>` +
-        g.issues
+        (g.single
+          ? `<p style="margin: 0 0 6px; font-size: 14px;">${esc(g.single)}</p><p style="margin: 0 0 14px; font-size: 13px; color: #64748b;">Rules behind this: ${g.issues.map((i) => `<a href="${esc(i.source)}" style="color: #4f46e5;">${esc(i.rule_id)}</a>`).join(', ')}</p>`
+          : '') +
+        (g.single ? [] : g.issues)
           .map(
             (i) =>
               `<div style="margin: 0 0 14px; padding: 10px 14px; border-left: 3px solid #e6c27a; background-color: #fafafa; font-size: 14px;">` +

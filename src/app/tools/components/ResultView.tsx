@@ -110,7 +110,10 @@ export default function ResultView({ checks, showUnlockHint, unlocked = false, c
         // Business type lists only the categories that apply, never the ones that were clear.
         const rest = businessType ? c.findings.filter((f) => f.status === 'warn') : collapse.length > 0 ? c.findings.filter((f) => !collapse.includes(f)) : c.findings;
         const message = businessType && c.status === 'pass' ? COPY.businessTypeClear : c.message;
-        const p = businessType ? undefined : progress?.[c.check];
+        // The description rules all ask for the same thing, so they show as one card with the rules tucked underneath.
+        const description = c.check === 'campaign_description';
+        const thin = description ? c.findings.filter((f) => needsFix(f.status)) : [];
+        const p = businessType || description ? undefined : progress?.[c.check];
         // Before the email: the privacy section shows the one plain-English miss and a count, not every rule card.
         const locked = !unlocked && collapse.length > 0;
         const lockedCount = rest.filter((f) => f.status !== 'pass').length;
@@ -130,7 +133,18 @@ export default function ResultView({ checks, showUnlockHint, unlocked = false, c
             ) : null}
             {message ? <p className="mt-2 text-[15px] text-[#4a5160]">{message}</p> : null}
             {collapse.length > 0 ? <SharingGap findings={collapse} unlocked={unlocked} canUnlock={canUnlock} /> : null}
-            {locked ? (
+            {thin.length > 0 ? (
+              <div className="mt-3 rounded-xl border border-[var(--line)] bg-white p-4">
+                <p className="text-[15px] font-semibold text-[var(--ink)]">{COPY.descriptionThin}</p>
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-sm font-medium text-[#06626f]">Show rule details</summary>
+                  <ul className="mt-3 space-y-3">
+                    {thin.map((f) => <FindingBlock key={f.rule_id} f={{ ...f, what_broke: undefined }} />)}
+                  </ul>
+                </details>
+              </div>
+            ) : null}
+            {description && c.status !== 'gray' ? null : locked ? (
               lockedCount > 0 ? <p className="mt-3 text-sm text-[#5a626e]">{lockedCount} more privacy policy item{lockedCount === 1 ? ' needs' : 's need'} attention. Email unlocks the details.</p> : null
             ) : rest.length > 0 ? (
               <ul className="mt-3 space-y-3">{rest.map((f) => <FindingBlock key={f.rule_id} f={f} />)}</ul>
