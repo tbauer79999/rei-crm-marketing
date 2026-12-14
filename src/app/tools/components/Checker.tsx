@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { CheckResult } from '../../../lib/tools/checks';
-import { CHECK_LABELS, PASTE_CHECKS } from '../../../lib/tools/config';
+import { CHECK_LABELS, PASTE_CHECKS, type CheckId } from '../../../lib/tools/config';
+import { sortPaste } from '../../../lib/tools/paste';
 import { hasSharingGap } from '../../../lib/tools/privacy-gap';
 import { compareProgress, isEdit, type Missed } from '../../../lib/tools/progress';
 import type { ScanView } from '../../../lib/tools/service';
@@ -15,11 +16,15 @@ type Mode = 'site' | 'paste';
 type Phase = 'idle' | 'loading' | 'result' | 'error';
 
 const PASTE_HELP: Record<(typeof PASTE_CHECKS)[number], string> = {
-  campaign_description: 'What your texts are for, as you would describe it on a registration.',
-  sample_messages: 'One or more example texts you plan to send.',
-  opt_in_wording: 'The wording people see where they agree to receive texts.',
-  privacy_policy: 'The text of your privacy policy.',
+  sample_messages: 'The message you plan to send. More than one is fine.',
+  opt_in_wording: 'The words on your form where people agree to get texts. Not the message itself.',
+  campaign_description: 'A few sentences about who you text and why. Not the message itself.',
+  privacy_policy: 'The wording of your privacy policy page.',
 };
+
+// The message first, because it is what most people have to hand. The rest sit underneath.
+const MORE_BOXES = ['opt_in_wording', 'campaign_description', 'privacy_policy'] as const;
+const pasteLabel = (c: CheckId) => (c === 'sample_messages' ? 'Your text message' : CHECK_LABELS[c]);
 
 const field = 'block w-full rounded-xl border border-[#8a92a0] bg-white px-4 py-3 text-base text-[var(--ink)] placeholder:text-[#6b7280] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan-deep)]';
 const button = 'inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-[var(--ink)] px-5 py-3 text-base font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan-deep)] disabled:opacity-60 sm:w-auto';
@@ -107,6 +112,7 @@ export default function Checker({ consentText }: { consentText: string | null })
   const [queued, setQueued] = useState(false);
   const [skipped, setSkipped] = useState(false);
   const [progress, setProgress] = useState<Progress>({});
+  const [showMore, setShowMore] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -125,7 +131,7 @@ export default function Checker({ consentText }: { consentText: string | null })
       const data = await post<{ ok: true; scan: ScanView } | ({ ok: false } & ApiError)>('/api/tools/check', { mode, url, paste, attribution: readFirstTouch() });
       if (data.ok) {
         setScan(data.scan);
-        setProgress(trackProgress(data.scan, paste));
+        setProgress(trackProgress(data.scan, sortPaste(paste).inputs as Record<string, string>));
         setPhase('result');
         reportEvent('result_shown', data.scan.share_id, readFirstTouch());
       } else {
@@ -172,6 +178,18 @@ export default function Checker({ consentText }: { consentText: string | null })
   const needsWork = scan ? scan.checks.some((c) => c.status === 'warn' || c.status === 'fail') : false;
   const offerEmail = Boolean(consentText && scan?.unlock_available && needsWork && !skipped);
 
+  const pasteBox = (c: (typeof PASTE_CHECKS)[number]) => (
+    <div key={c}>
+      <label htmlFor={`paste-${c}`} className="mb-1 block text-sm font-medium text-[var(--ink)]">
+        {pasteLabel(c)}
+      </label>
+      <textarea id={`paste-${c}`} rows={c === 'sample_messages' ? 4 : 3} maxLength={20000} aria-describedby={`paste-${c}-help`} value={paste[c]} onChange={(e) => setPaste({ ...paste, [c]: e.target.value })} className={field} />
+      <p id={`paste-${c}-help`} className="mt-1 text-xs text-[#4a5160]">
+        {PASTE_HELP[c]}
+      </p>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <form onSubmit={run} className="rounded-2xl border border-[var(--line)] bg-white p-4 shadow-sm sm:p-6" noValidate>
@@ -200,18 +218,11 @@ export default function Checker({ consentText }: { consentText: string | null })
           </div>
         ) : (
           <div className="space-y-4">
-            <p className="text-sm text-[#4a5160]">Fill in any of the boxes. Empty boxes are skipped.</p>
-            {PASTE_CHECKS.map((c) => (
-              <div key={c}>
-                <label htmlFor={`paste-${c}`} className="mb-1 block text-sm font-medium text-[var(--ink)]">
-                  {CHECK_LABELS[c]}
-                </label>
-                <textarea id={`paste-${c}`} rows={3} maxLength={20000} aria-describedby={`paste-${c}-help`} value={paste[c]} onChange={(e) => setPaste({ ...paste, [c]: e.target.value })} className={field} />
-                <p id={`paste-${c}-help`} className="mt-1 text-xs text-[#4a5160]">
-                  {PASTE_HELP[c]}
-                </p>
-              </div>
-            ))}
+            {pasteBox('sample_messages')}
+            <button type="button" aria-expanded={showMore} onClick={() => setShowMore(!showMore)} className="text-sm font-semibold text-[#06626f] underline underline-offset-2">
+              {showMore ? 'Hide the registration boxes' : 'Also check your opt-in wording, campaign description and privacy policy'}
+            </button>
+            {showMore ? MORE_BOXES.map(pasteBox) : null}
           </div>
         )}
 
@@ -268,6 +279,12 @@ export default function Checker({ consentText }: { consentText: string | null })
               {(['pass', 'warn', 'fail', 'gray'] as const).map((s) => { const n = s === 'gray' ? scan.counts.gray - scan.checks.filter((c) => c.reason === 'no_input').length : scan.counts[s]; return n > 0 ? <span key={s} className="inline-flex items-center gap-1"><StatusBadge status={s} /> <span>{n}</span></span> : null; })}
             </p>
             {scan.pages.length > 0 ? <p className="mt-2 text-xs text-[#4a5160]">Pages read: {scan.pages.join(', ')}</p> : null}
+            {scan.misplaced?.length ? (
+              <p className="mt-3 rounded-xl border border-[#e6c27a] bg-[#fdf9ef] p-4 text-[15px] leading-relaxed text-[var(--ink)]">
+                What you pasted under {scan.misplaced.map((c) => CHECK_LABELS[c].toLowerCase()).join(' and ')} looks like a text message, so we checked it as your message only.
+                To check {scan.misplaced.length === 1 ? 'that box' : 'those boxes'}, paste the wording described under {scan.misplaced.length === 1 ? 'it' : 'each one'}.
+              </p>
+            ) : null}
             <div className="mt-4">
               <ResultView checks={full ? full.checks : scan.checks} unlocked={Boolean(full)} canUnlock={offerEmail} progress={progress} />
             </div>
@@ -283,6 +300,7 @@ export default function Checker({ consentText }: { consentText: string | null })
                 type="button"
                 onClick={() => {
                   setMode('paste');
+                  setShowMore(true);
                   setPhase('idle');
                 }}
                 className={button}

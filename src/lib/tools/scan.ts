@@ -1,5 +1,6 @@
 import type { CheckId } from './config';
-import { LIMITS, PASTE_CHECKS } from './config';
+import { LIMITS } from './config';
+import { sortPaste } from './paste';
 import {
   COMMON_FORM_PATHS,
   COMMON_POLICY_PATHS,
@@ -93,13 +94,7 @@ export async function scanWebsite(rawUrl: string, deps: FetchDeps = {}): Promise
 }
 
 export function inputsFromPaste(paste: Partial<Record<CheckId, unknown>>): CheckInputs {
-  const out: CheckInputs = {};
-  for (const k of PASTE_CHECKS) {
-    const v = paste[k];
-    if (typeof v !== 'string') continue;
-    const t = v.replace(/\u0000/g, '').trim().slice(0, LIMITS.maxPasteChars);
-    if (t) out[k] = t;
-  }
+  const out: CheckInputs = sortPaste(paste, LIMITS.maxPasteChars).inputs;
   const about = [out.campaign_description, out.sample_messages].filter(Boolean).join('\n\n');
   if (about) out.business_type = about;
   return out;

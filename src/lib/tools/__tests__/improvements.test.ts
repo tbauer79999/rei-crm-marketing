@@ -3,6 +3,7 @@ import test from 'node:test';
 import { runChecks, summarize } from '../checks';
 import { BUSINESS_TYPE_RULE_IDS } from '../config';
 import { loadRulebook } from '../content-gate';
+import { sortPaste } from '../paste';
 import { compareProgress, isEdit } from '../progress';
 import { buildReportEmail } from '../report';
 import { inputsFromPaste, scanWebsite } from '../scan';
@@ -94,4 +95,25 @@ test('a different business is not an edit; a fuller rewrite of the same one is',
   assert.equal(isEdit(broker, 'We are a family dental office. We text patients appointment reminders.'), false);
   assert.equal(isEdit(broker, broker + ' Owners sign up on our website and get two or three updates about their application.'), true);
   assert.equal(isEdit('', broker), false);
+});
+
+test('a text message pasted into every box is checked as a message only', () => {
+  const msg = 'Power Max E: Hi Maria, your business may fit a different type of financing. Reply STOP to opt out.';
+  const r = sortPaste({ campaign_description: msg, sample_messages: msg, opt_in_wording: msg, privacy_policy: msg });
+  assert.equal(r.inputs.sample_messages, msg);
+  assert.deepEqual(r.misplaced, ['campaign_description', 'opt_in_wording', 'privacy_policy']);
+  assert.equal(r.inputs.privacy_policy, undefined);
+  const alone = sortPaste({ opt_in_wording: "Hi {name}, it's Alex. Reply STOP to opt out." });
+  assert.ok(alone.inputs.sample_messages && !alone.inputs.opt_in_wording);
+});
+
+test('real opt-in wording, descriptions and policies stay where they were put', () => {
+  const real = {
+    opt_in_wording: 'I agree to receive text messages from Acme. Message and data rates may apply. Reply STOP to opt out.',
+    campaign_description: 'Acme sends appointment reminders to patients who signed up on our website.',
+    privacy_policy: 'We do not sell or share your SMS opt-in data with third parties.',
+  };
+  const r = sortPaste(real);
+  assert.deepEqual(r.misplaced, []);
+  assert.deepEqual(r.inputs, real);
 });

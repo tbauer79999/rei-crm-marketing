@@ -9,6 +9,7 @@ import type { Mailer } from './mail';
 import type { ModelClient } from './model';
 import { FetchError, parsePublicUrl } from './net-guard';
 import { buildQueuedFailureEmail, buildReportEmail } from './report';
+import { sortPaste } from './paste';
 import { inputsFromPaste, NoTextError, scanWebsite, type CheckInputs, type ScanOutput, type Signals } from './scan';
 import { newId, type CostRecord, type Store, type ScanRecord } from './store';
 import { randomBytes } from 'node:crypto';
@@ -42,6 +43,7 @@ export type ScanView = {
   counts: Counts;
   checks: SummaryCheck[];
   unlock_available: boolean;
+  misplaced?: CheckId[]; // boxes that held a text message, so it was checked as a sample message instead
 };
 
 export type CheckResponse =
@@ -248,7 +250,8 @@ export async function handleCheck(d: Deps, req: { mode: 'site' | 'paste'; url?: 
     if (cap.tripped) await noteCapTripped(d, cap, req.attribution);
   });
 
-  return { ok: true, scan: toView(ex.rec) };
+  const misplaced = req.mode === 'paste' ? sortPaste(req.paste ?? {}).misplaced : [];
+  return { ok: true, scan: { ...toView(ex.rec), ...(misplaced.length ? { misplaced } : {}) } };
 }
 
 // ---- unlock ---------------------------------------------------------------------------------------------------------------
