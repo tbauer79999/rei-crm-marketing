@@ -1,12 +1,13 @@
 import type { CheckResult, Finding, SummaryCheck } from '../../../lib/tools/checks';
-import type { Status } from '../../../lib/tools/config';
-import { SHARING_CHECKLIST, SHARING_MISS, SHARING_RULES, SHARING_SENTENCE } from '../../../lib/tools/privacy-gap';
+import { COPY, type Status } from '../../../lib/tools/config';
+import { hasSharingGap, needsFix, SHARING_CHECKLIST, SHARING_MISS, SHARING_RULES, SHARING_SENTENCE } from '../../../lib/tools/privacy-gap';
 
 // Presentational only (no hooks), so the same view renders in the checker, the full report, and the server-rendered share page.
-// It shows sourced rules and the visitor's own excerpts. It never shows wording written for the visitor's business.
+// It shows sourced rules, the visitor's own excerpts, and the one fixed privacy sentence. The model never writes wording for anyone.
 
 type ViewFinding = Omit<Finding, 'evidence'> & { evidence?: string | null };
 export type ViewCheck = Omit<CheckResult | SummaryCheck, 'findings'> & { findings: ViewFinding[]; hiddenFindings?: number };
+export type Progress = Record<string, { met: number; judged: number; fixed: number }>;
 
 const STATUS: Record<Status, { word: string; icon: string; cls: string }> = {
   pass: { word: 'Pass', icon: '✓', cls: 'bg-[#e8f6ee] text-[#0f6b3a] border-[#9fd5b4]' },
@@ -66,7 +67,7 @@ function FindingBlock({ f }: { f: ViewFinding }) {
   );
 }
 
-function SharingGap({ findings, unlocked }: { findings: ViewFinding[]; unlocked: boolean }) {
+function SharingGap({ findings, unlocked, canUnlock }: { findings: ViewFinding[]; unlocked: boolean; canUnlock: boolean }) {
   return (
     <div className="mt-3 rounded-xl border border-[var(--line)] bg-white p-4">
       <p className="text-[15px] font-semibold text-[var(--ink)]">{SHARING_MISS}</p>
@@ -82,7 +83,9 @@ function SharingGap({ findings, unlocked }: { findings: ViewFinding[]; unlocked:
           </ul>
         </>
       ) : (
-        <p className="mt-2 text-sm text-[#5a626e]">Enter your email below to unlock the suggested sentence and a short fix checklist.</p>
+        <p className="mt-2 text-sm text-[#5a626e]">
+          {canUnlock ? 'Enter your email below to unlock the suggested sentence and a short fix checklist.' : 'The suggested sentence is emailed to the person who ran this check.'}
+        </p>
       )}
       <details className="mt-3">
         <summary className="cursor-pointer text-sm font-medium text-[#06626f]">Show rule details</summary>
@@ -96,14 +99,18 @@ function SharingGap({ findings, unlocked }: { findings: ViewFinding[]; unlocked:
   );
 }
 
-export default function ResultView({ checks, showUnlockHint, unlocked = false }: { checks: ViewCheck[]; showUnlockHint?: boolean; unlocked?: boolean }) {
+export default function ResultView({ checks, showUnlockHint, unlocked = false, canUnlock = false, progress }: { checks: ViewCheck[]; showUnlockHint?: boolean; unlocked?: boolean; canUnlock?: boolean; progress?: Progress }) {
   // Sections with nothing pasted are hidden, not shown as "Not checked".
   const visible = checks.filter((c) => c.reason !== 'no_input');
   return (
     <div className="space-y-4">
       {visible.map((c) => {
-        const collapse = c.check === 'privacy_policy' ? c.findings.filter((f) => f.status === 'warn' && SHARING_RULES.has(f.rule_id)) : [];
-        const rest = collapse.length > 0 ? c.findings.filter((f) => !collapse.includes(f)) : c.findings;
+        const businessType = c.check === 'business_type';
+        const collapse = c.check === 'privacy_policy' && hasSharingGap([c]) ? c.findings.filter((f) => needsFix(f.status) && SHARING_RULES.has(f.rule_id)) : [];
+        // Business type lists only the categories that apply, never the ones that were clear.
+        const rest = businessType ? c.findings.filter((f) => f.status === 'warn') : collapse.length > 0 ? c.findings.filter((f) => !collapse.includes(f)) : c.findings;
+        const message = businessType && c.status === 'pass' ? COPY.businessTypeClear : c.message;
+        const p = businessType ? undefined : progress?.[c.check];
         // Before the email: the privacy section shows the one plain-English miss and a count, not every rule card.
         const locked = !unlocked && collapse.length > 0;
         const lockedCount = rest.filter((f) => f.status !== 'pass').length;
@@ -115,10 +122,16 @@ export default function ResultView({ checks, showUnlockHint, unlocked = false }:
               </h3>
               <StatusBadge status={c.status} />
             </div>
-            {c.message ? <p className="mt-2 text-[15px] text-[#4a5160]">{c.message}</p> : null}
-            {collapse.length > 0 ? <SharingGap findings={collapse} unlocked={unlocked} /> : null}
+            {p && p.judged > 0 ? (
+              <p className="mt-2 text-sm font-medium text-[var(--ink)]">
+                {p.met} of {p.judged} rule{p.judged === 1 ? '' : 's'} met
+                {p.fixed > 0 ? <span className="text-[#0f6b3a]">, {p.fixed} fixed since your last check</span> : null}
+              </p>
+            ) : null}
+            {message ? <p className="mt-2 text-[15px] text-[#4a5160]">{message}</p> : null}
+            {collapse.length > 0 ? <SharingGap findings={collapse} unlocked={unlocked} canUnlock={canUnlock} /> : null}
             {locked ? (
-              lockedCount > 0 ? <p className="mt-3 text-sm text-[#5a626e]">{lockedCount} more privacy policy item{lockedCount === 1 ? '' : 's'} need attention. Email unlocks the details.</p> : null
+              lockedCount > 0 ? <p className="mt-3 text-sm text-[#5a626e]">{lockedCount} more privacy policy item{lockedCount === 1 ? ' needs' : 's need'} attention. Email unlocks the details.</p> : null
             ) : rest.length > 0 ? (
               <ul className="mt-3 space-y-3">{rest.map((f) => <FindingBlock key={f.rule_id} f={f} />)}</ul>
             ) : null}

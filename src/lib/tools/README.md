@@ -68,6 +68,7 @@ Verify the free-tier numbers on each provider's pricing page before launch; they
 - `surfox_first_src`: first-touch `?src=` tag, 60 days, set by `src/middleware.ts`, readable by the page.
 - `tools_admin`: admin session, httpOnly, 12 hours, admin only.
 - `sessionStorage` key `tools_first_touch`: first-touch tag, referrer and landing page for the tab session.
+- `sessionStorage` key `tools_missed:<site or paste>`: rule ids the visitor still had wrong, to show progress. Never sent to us.
 - Server side: a keyed hash of the visitor's IP address (never the raw address), the visitor id, and the email address only if the
   visitor gives one with consent.
 

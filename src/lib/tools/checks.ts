@@ -1,7 +1,8 @@
-import { CHECKS, CHECK_LABELS, COPY, type CheckId, type Status } from './config';
+import { BUSINESS_TYPE_RULE_IDS, CHECKS, CHECK_LABELS, COPY, type CheckId, type Status } from './config';
 import type { Rule, Rulebook } from './content-gate';
-import { buildUserPrompt, costUsd, SYSTEM_PROMPT, type ModelClient } from './model';
+import { BUSINESS_TYPE_SYSTEM_PROMPT, buildUserPrompt, costUsd, SYSTEM_PROMPT, type ModelClient } from './model';
 import { guardModelOutput } from './output-guard';
+import { NO_SHARING_RULES } from './privacy-gap';
 import type { CheckInputs, Signals } from './scan';
 
 export type GrayReason = 'no_source' | 'no_input' | 'output_blocked' | 'model_failed';
@@ -50,7 +51,7 @@ function gray(check: CheckId, reason: GrayReason, message: string, findings: Fin
 }
 
 async function runOne(check: CheckId, rules: Rule[], text: string, signals: Signals | undefined, client: ModelClient) {
-  const reply = await client({ system: SYSTEM_PROMPT, user: buildUserPrompt(rules, text, check === 'opt_in_wording' ? signals : undefined), maxTokens: Math.min(8000, 200 + rules.length * 120) });
+  const reply = await client({ system: check === 'business_type' ? BUSINESS_TYPE_SYSTEM_PROMPT : SYSTEM_PROMPT, user: buildUserPrompt(rules, text, check === 'opt_in_wording' ? signals : undefined), maxTokens: Math.min(8000, 200 + rules.length * 120) });
   const usage: UsageRecord = {
     check,
     model: reply.model,
@@ -67,9 +68,14 @@ export async function runChecks(args: { inputs: CheckInputs; signals?: Signals; 
   let modelCalls = 0;
   let modelFailures = 0;
 
+  const businessRules = rulebook.rules.filter((r) => BUSINESS_TYPE_RULE_IDS.includes(r.rule_id));
+  // Business type is only shown when its rules exist and there was something to read it from.
+  const active = CHECKS.filter((c) => c !== 'business_type' || (businessRules.length > 0 && Boolean(inputs.business_type)));
+
   const results = await Promise.all(
-    CHECKS.map(async (check): Promise<CheckResult> => {
-      const rules = rulebook.rules.filter((r) => r.check === check); // 'other' rules belong to none of the four checks
+    active.map(async (check): Promise<CheckResult> => {
+      // Apart from business type, 'other' rules belong to none of the checks.
+      const rules = check === 'business_type' ? businessRules : rulebook.rules.filter((r) => r.check === check);
       // No sourced rule means no verdict, whatever the input is.
       if (rules.length === 0) return gray(check, 'no_source', COPY.grayNoSource);
       const text = inputs[check];
@@ -91,7 +97,10 @@ export async function runChecks(args: { inputs: CheckInputs; signals?: Signals; 
       const byId = new Map(guarded.verdicts.map((v) => [v.rule_id, v]));
       const findings: Finding[] = rules.map((r) => {
         const v = byId.get(r.rule_id);
-        return v ? { ...ruleOnly(r), status: v.status, evidence: v.evidence } : ruleOnly(r); // left out by the model: shown rule-only
+        if (!v) return ruleOnly(r); // left out by the model: shown rule-only
+        // Business type can only ever warn, and only when the model can point at the words that show it.
+        const status: Status = check === 'business_type' && v.status !== 'pass' ? (v.evidence ? 'warn' : 'pass') : v.status;
+        return { ...ruleOnly(r), status, evidence: v.evidence };
       });
       const worst = findings.reduce<'pass' | 'warn' | 'fail'>((w, f) => (f.status !== 'gray' && RANK[f.status] > RANK[w] ? f.status : w), 'pass');
       return { check, label: CHECK_LABELS[check], status: worst, reason: null, message: null, findings };
@@ -112,7 +121,7 @@ export function countStatuses(checks: CheckResult[]): Counts {
 // ---- which finding leads a card, and the "what broke it" sentence ------------------------------------------------------------
 
 // When several privacy rules fail, lead with the most specific one: the no-sharing rules, in this order.
-const PRIVACY_SHARING_RULES = ['R6-Q6', 'R6-Q3', 'BW-29', 'BW-30', 'R6-Q9'];
+const PRIVACY_SHARING_RULES = NO_SHARING_RULES;
 // Rules that are about WHERE the policy is linked. They lead a card only when nothing more specific failed.
 const PRIVACY_LINK_RULES = ['R6-Q1', 'R6-Q4', 'R6-Q5'];
 
@@ -125,6 +134,7 @@ function leadRank(check: CheckId, ruleId: string, fileIndex: number): number {
 }
 
 const NOUN: Record<CheckId, string> = {
+  business_type: 'business description',
   campaign_description: 'campaign description',
   sample_messages: 'sample messages',
   opt_in_wording: 'opt-in wording',
@@ -139,6 +149,8 @@ export function whatBroke(check: CheckId, f: Finding, withUserText: boolean): st
   const who = withUserText ? 'Your' : 'The';
   const noun = NOUN[check];
   const quote = withUserText && f.evidence ? clip(f.evidence) : null;
+
+  if (check === 'business_type') return quote ? `We read "${quote}". ${COPY.businessTypeWarn}` : COPY.businessTypeWarn;
 
   if (check === 'privacy_policy' && PRIVACY_SHARING_RULES.includes(f.rule_id)) {
     return quote
@@ -166,13 +178,16 @@ export function withWhatBroke(checks: CheckResult[], withUserText: boolean): Che
 // quote, source, date and a "what broke it" sentence. Passed rules are left out (their count is in hiddenFindings). Evidence excerpts
 // from the visitor's text are never included; with includeUserText the "what broke it" sentence may quote them, which is only for the
 // visitor's own screen, never the share link.
-export type SummaryCheck = Omit<CheckResult, 'findings'> & { findings: Omit<Finding, 'evidence'>[]; hiddenFindings: number };
+// met / judged / passed_ids drive the "6 of 8 rules met" line and the comparison with the visitor's previous check.
+export type SummaryCheck = Omit<CheckResult, 'findings'> & { findings: Omit<Finding, 'evidence'>[]; hiddenFindings: number; met: number; judged: number; passed_ids: string[] };
 
 export function summarize(checks: CheckResult[], opts: { includeUserText?: boolean } = {}): SummaryCheck[] {
   return checks.map((c) => {
     const indexed = c.findings.map((f, i) => ({ f, i }));
     let shown: Finding[];
-    if (c.status === 'gray') {
+    if (c.check === 'business_type' && c.status === 'gray') {
+      shown = []; // a lone "payday loans" rule would read like an accusation
+    } else if (c.status === 'gray') {
       shown = c.findings.slice(0, 1); // rule-only result: just one rule, as before
     } else {
       shown = indexed
@@ -180,8 +195,13 @@ export function summarize(checks: CheckResult[], opts: { includeUserText?: boole
         .sort((a, b) => sev(b.f.status) - sev(a.f.status) || leadRank(c.check, a.f.rule_id, a.i) - leadRank(c.check, b.f.rule_id, b.i))
         .map(({ f }) => f);
     }
+    const passed_ids = c.findings.filter((f) => f.status === 'pass').map((f) => f.rule_id);
     return {
       ...c,
+      message: c.check !== 'business_type' ? c.message : c.status === 'pass' ? COPY.businessTypeClear : c.status === 'gray' ? COPY.grayBusinessType : c.message,
+      met: passed_ids.length,
+      judged: c.findings.filter((f) => f.status !== 'gray').length,
+      passed_ids,
       findings: shown.map((f) => {
         const w = whatBroke(c.check, f, Boolean(opts.includeUserText));
         return {

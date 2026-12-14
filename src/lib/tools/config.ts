@@ -1,10 +1,18 @@
 // Central config for the 10DLC Registration Checker. Prices, limits and offer copy live here so no other file
 // carries a number or a line of sales text.
 
-export const CHECKS = ['campaign_description', 'sample_messages', 'opt_in_wording', 'privacy_policy'] as const;
+export const CHECKS = ['business_type', 'campaign_description', 'sample_messages', 'opt_in_wording', 'privacy_policy'] as const;
 export type CheckId = (typeof CHECKS)[number];
 
+// The four things a visitor can paste. business_type has no box of its own: it is read from the description and samples, or from the
+// home page on a website scan.
+export const PASTE_CHECKS = ['campaign_description', 'sample_messages', 'opt_in_wording', 'privacy_policy'] as const;
+
+// Rules (filed as 'other' in the rulebook) that name a kind of business carriers refuse or restrict.
+export const BUSINESS_TYPE_RULE_IDS = ['R15-Q10', 'R15-Q11', 'R15-Q12', 'R15-Q13', 'R15-Q14', 'R15-Q15', 'R15-Q16', 'R15-Q18', 'BW-7', 'BW-8', 'BW-11', 'BW-12'];
+
 export const CHECK_LABELS: Record<CheckId, string> = {
+  business_type: 'Business type',
   campaign_description: 'Campaign description',
   sample_messages: 'Sample messages',
   opt_in_wording: 'Opt-in wording',
@@ -72,6 +80,9 @@ export const OFFER = {
 } as const;
 
 export const COPY = {
+  businessTypeClear: 'No restricted business type spotted in what we read. This is not a guarantee that carriers will approve you.',
+  businessTypeWarn: 'Carriers may refuse this type of business. Check the rule below before you file.',
+  grayBusinessType: 'Not checked: we could not check your business type this time.',
   grayNoSource: 'Not checked: no official source published.',
   grayNoInput: 'Not checked: there was nothing to check for this item. Paste it in to check it.',
   grayBlocked: 'Not checked automatically. The official rule is shown below.',

@@ -2,17 +2,19 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { CheckResult } from '../../../lib/tools/checks';
-import { CHECKS, CHECK_LABELS, type CheckId } from '../../../lib/tools/config';
+import { CHECK_LABELS, PASTE_CHECKS } from '../../../lib/tools/config';
+import { hasSharingGap } from '../../../lib/tools/privacy-gap';
+import { compareProgress, type Missed } from '../../../lib/tools/progress';
 import type { ScanView } from '../../../lib/tools/service';
 import Offer from './Offer';
-import ResultView, { StatusBadge } from './ResultView';
+import ResultView, { StatusBadge, type Progress } from './ResultView';
 import { readFirstTouch, reportEvent } from './useAttribution';
 
 type ApiError = { code: string; title: string; body: string; paste: boolean; queue_offer?: boolean };
 type Mode = 'site' | 'paste';
 type Phase = 'idle' | 'loading' | 'result' | 'error';
 
-const PASTE_HELP: Record<CheckId, string> = {
+const PASTE_HELP: Record<(typeof PASTE_CHECKS)[number], string> = {
   campaign_description: 'What your texts are for, as you would describe it on a registration.',
   sample_messages: 'One or more example texts you plan to send.',
   opt_in_wording: 'The wording people see where they agree to receive texts.',
@@ -25,6 +27,24 @@ const button = 'inline-flex min-h-12 w-full items-center justify-center rounded-
 async function post<T>(path: string, body: unknown, timeoutMs = 42_000): Promise<T> {
   const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
   return (await res.json()) as T;
+}
+
+// Compares with the last result for the same site (or the last paste) in this tab, then remembers this one.
+function trackProgress(scan: ScanView): Progress {
+  const key = `tools_missed:${scan.mode === 'site' ? scan.site : 'paste'}`;
+  let previous: Missed = {};
+  try {
+    previous = JSON.parse(sessionStorage.getItem(key) || '{}') as Missed;
+  } catch {
+    /* storage blocked or unreadable: show counts without a comparison */
+  }
+  const { fixed, next } = compareProgress(previous, scan.checks);
+  try {
+    sessionStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    /* same */
+  }
+  return Object.fromEntries(scan.checks.map((c) => [c.check, { met: c.met, judged: c.judged, fixed: fixed[c.check] ?? 0 }]));
 }
 
 function ConsentBox({ id, text, checked, onChange }: { id: string; text: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -72,7 +92,7 @@ function EmailForm({ submitLabel, emailLabel = 'Email address', consentText, bus
 export default function Checker({ consentText }: { consentText: string | null }) {
   const [mode, setMode] = useState<Mode>('site');
   const [url, setUrl] = useState('');
-  const [paste, setPaste] = useState<Record<CheckId, string>>({ campaign_description: '', sample_messages: '', opt_in_wording: '', privacy_policy: '' });
+  const [paste, setPaste] = useState<Record<(typeof PASTE_CHECKS)[number], string>>({ campaign_description: '', sample_messages: '', opt_in_wording: '', privacy_policy: '' });
   const [phase, setPhase] = useState<Phase>('idle');
   const [scan, setScan] = useState<ScanView | null>(null);
   const [err, setErr] = useState<ApiError | null>(null);
@@ -81,6 +101,7 @@ export default function Checker({ consentText }: { consentText: string | null })
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState(false);
   const [skipped, setSkipped] = useState(false);
+  const [progress, setProgress] = useState<Progress>({});
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -99,6 +120,7 @@ export default function Checker({ consentText }: { consentText: string | null })
       const data = await post<{ ok: true; scan: ScanView } | ({ ok: false } & ApiError)>('/api/tools/check', { mode, url, paste, attribution: readFirstTouch() });
       if (data.ok) {
         setScan(data.scan);
+        setProgress(trackProgress(data.scan));
         setPhase('result');
         reportEvent('result_shown', data.scan.share_id, readFirstTouch());
       } else {
@@ -140,7 +162,10 @@ export default function Checker({ consentText }: { consentText: string | null })
     }
   }
 
-  const canSubmit = mode === 'site' ? url.trim().length > 3 : CHECKS.some((c) => paste[c].trim());
+  const canSubmit = mode === 'site' ? url.trim().length > 3 : PASTE_CHECKS.some((c) => paste[c].trim());
+  const gap = scan ? hasSharingGap(scan.checks) : false;
+  const needsWork = scan ? scan.checks.some((c) => c.status === 'warn' || c.status === 'fail') : false;
+  const offerEmail = Boolean(consentText && scan?.unlock_available && needsWork && !skipped);
 
   return (
     <div className="space-y-6">
@@ -171,7 +196,7 @@ export default function Checker({ consentText }: { consentText: string | null })
         ) : (
           <div className="space-y-4">
             <p className="text-sm text-[#4a5160]">Fill in any of the boxes. Empty boxes are skipped.</p>
-            {CHECKS.map((c) => (
+            {PASTE_CHECKS.map((c) => (
               <div key={c}>
                 <label htmlFor={`paste-${c}`} className="mb-1 block text-sm font-medium text-[var(--ink)]">
                   {CHECK_LABELS[c]}
@@ -239,19 +264,42 @@ export default function Checker({ consentText }: { consentText: string | null })
             </p>
             {scan.pages.length > 0 ? <p className="mt-2 text-xs text-[#4a5160]">Pages read: {scan.pages.join(', ')}</p> : null}
             <div className="mt-4">
-              <ResultView checks={full ? full.checks : scan.checks} unlocked={Boolean(full)} />
+              <ResultView checks={full ? full.checks : scan.checks} unlocked={Boolean(full)} canUnlock={offerEmail} progress={progress} />
             </div>
           </section>
 
+          {scan.mode === 'site' ? (
+            <section aria-labelledby="tools-paste-title" className="rounded-2xl border border-[var(--line)] bg-white p-5">
+              <h3 id="tools-paste-title" className="text-lg font-semibold text-[var(--ink)]">
+                Two things your website can&apos;t show us
+              </h3>
+              <p className="mb-4 mt-1 text-sm text-[#4a5160]">Carriers also review your campaign description and sample messages. Paste them to check those too.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('paste');
+                  setPhase('idle');
+                }}
+                className={button}
+              >
+                Paste my description and samples
+              </button>
+            </section>
+          ) : null}
+
           {full ? (
-            <p className="rounded-xl bg-[#e8f6ee] p-4 text-[15px] font-medium text-[#0f6b3a]">Sent. Check your inbox for the suggested sentence and checklist.</p>
-          ) : consentText && scan.unlock_available && !skipped ? (
+            <p className="rounded-xl bg-[#e8f6ee] p-4 text-[15px] font-medium text-[#0f6b3a]">
+              {gap ? 'On its way. Check your inbox for the suggested sentence and checklist.' : 'On its way. Check your inbox for your report.'}
+            </p>
+          ) : offerEmail && consentText ? (
             <section aria-labelledby="tools-unlock-title" className="rounded-2xl border border-[var(--line)] bg-white p-5">
               <h3 id="tools-unlock-title" className="text-lg font-semibold text-[var(--ink)]">
-                Want the fix sentence and a short checklist?
+                {gap ? 'Want the fix sentence and a short checklist?' : 'Want this report by email?'}
               </h3>
-              <p className="mb-4 mt-1 text-sm text-[#4a5160]">Enter your email. We’ll unlock the suggested policy sentence and a short fix checklist for this gap.</p>
-              <EmailForm submitLabel="Email me the fix" emailLabel="Work email" consentText={consentText} busy={busy} error={formError} onSubmit={unlock} />
+              <p className="mb-4 mt-1 text-sm text-[#4a5160]">
+                {gap ? 'Enter your email. We’ll unlock the suggested policy sentence and send you this report with a short checklist.' : 'We’ll send you what needs fixing, with a short checklist for each section.'}
+              </p>
+              <EmailForm submitLabel={gap ? 'Email me the fix' : 'Email me this report'} emailLabel="Work email" consentText={consentText} busy={busy} error={formError} onSubmit={unlock} />
               <button type="button" onClick={() => setSkipped(true)} className="mt-3 text-sm font-medium text-[#06626f] underline underline-offset-2">
                 Skip for now
               </button>
